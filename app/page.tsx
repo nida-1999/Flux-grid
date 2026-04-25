@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, memo } from "react";
+import { playSound } from "./utils/sounds";
 
 interface IProps {
   id: number;
@@ -14,6 +15,141 @@ interface ScoreEntry {
   grid: number;
   date: string;
 }
+
+// Memoized Card Component
+const Card = memo(({ 
+  id, 
+  number, 
+  isFlipped, 
+  isMatched, 
+  onClick, 
+  size 
+}: { 
+  id: number; 
+  number: number; 
+  isFlipped: boolean; 
+  isMatched: boolean; 
+  onClick: (id: number) => void;
+  size: string;
+}) => {
+  return (
+    <div
+      onClick={() => onClick(id)}
+      className={`${size} cursor-pointer perspective-1000 ${
+        isFlipped ? "card-flipped" : ""
+      }`}
+    >
+      <div className="relative w-full h-full preserve-3d card-inner rounded-xl sm:rounded-2xl">
+        {/* Card Front (The hidden side) */}
+        <div className="absolute inset-0 bg-secondary/20 rounded-xl sm:rounded-2xl border border-secondary/30 backface-hidden flex items-center justify-center text-primary/40 font-serif hover:bg-secondary/30 transition-colors shadow-inner">
+          ?
+        </div>
+
+        {/* Card Back (The number side) */}
+        <div
+          className={`absolute inset-0 rounded-xl sm:rounded-2xl shadow-xl backface-hidden rotate-y-180 flex items-center justify-center font-serif font-black transition-all duration-500 border-2 ${
+            isMatched
+              ? "bg-neutral text-white border-primary/20 match-glow scale-105 opacity-90 shadow-none"
+              : "bg-primary text-white border-primary/30 shadow-primary/20 shadow-lg"
+          }`}
+        >
+          {number}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+Card.displayName = "Card";
+
+// Memoized Grid Component
+const GameGrid = memo(({ 
+  cards, 
+  flipCard, 
+  matchedCard, 
+  onCardClick, 
+  gridSize,
+  cardSize,
+  won
+}: { 
+  cards: IProps[]; 
+  flipCard: number[]; 
+  matchedCard: number[]; 
+  onCardClick: (card: IProps) => void;
+  gridSize: number;
+  cardSize: string;
+  won: boolean;
+}) => {
+  return (
+    <div
+      className="grid gap-3 p-4 sm:p-8 glass-panel rounded-3xl border-secondary/10"
+      style={{
+        gridTemplateColumns: `repeat(${gridSize}, minmax(0, 1fr))`,
+      }}
+    >
+      {cards?.map((e) => (
+        <Card
+          key={e.id}
+          id={e.id}
+          number={e.number}
+          isFlipped={flipCard.includes(e.id) || matchedCard.includes(e.id)}
+          isMatched={matchedCard.includes(e.id)}
+          size={cardSize}
+          onClick={() => {
+            if (!matchedCard.includes(e.id) && !won && flipCard.length < 2) {
+              onCardClick(e);
+            }
+          }}
+        />
+      ))}
+    </div>
+  );
+});
+
+GameGrid.displayName = "GameGrid";
+
+// Timer Component to prevent full-page re-renders
+const TimerDisplay = ({ 
+  isActive, 
+  won, 
+  onFinish 
+}: { 
+  isActive: boolean; 
+  won: boolean; 
+  onFinish: (time: number) => void;
+}) => {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    let interval: any = null;
+    if (isActive && !won) {
+      interval = setInterval(() => {
+        setSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      clearInterval(interval);
+      if (won) {
+        onFinish(seconds);
+      }
+    }
+    return () => clearInterval(interval);
+  }, [isActive, won]);
+
+  // Reset timer when game is not active (like on reset)
+  useEffect(() => {
+    if (!isActive && seconds !== 0) {
+      setSeconds(0);
+    }
+  }, [isActive]);
+
+  const formatTime = (s: number) => {
+    const mins = Math.floor(s / 60);
+    const secs = s % 60;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
+
+  return <span>{formatTime(seconds)}</span>;
+};
 
 const Memory = () => {
   const [grid, setGrid] = useState(4);
@@ -52,16 +188,11 @@ const Memory = () => {
   }, [grid]);
 
   useEffect(() => {
-    let interval: any = null;
-    if (isActive && !won) {
-      interval = setInterval(() => {
-        setTimer((prev) => prev + 1);
-      }, 1000);
-    } else {
-      clearInterval(interval);
+    const savedScores = localStorage.getItem("flux-grid-scores");
+    if (savedScores) {
+      setHighScores(JSON.parse(savedScores));
     }
-    return () => clearInterval(interval);
-  }, [isActive, won]);
+  }, []);
 
   useEffect(() => {
     if (card.length === 0) return;
@@ -86,7 +217,7 @@ const Memory = () => {
   }, []);
 
   useEffect(() => {
-    if (won) {
+    if (won && timer > 0) {
       const scoreValue = Math.max(
         0,
         grid * grid * 100 - moves * 10 - timer * 2,
@@ -108,27 +239,31 @@ const Memory = () => {
       setHighScores(updatedScores);
       localStorage.setItem("flux-grid-scores", JSON.stringify(updatedScores));
     }
-  }, [won]);
+  }, [won, timer]);
 
-  const handleSelection = (e: IProps) => {
+  const handleSelection = useCallback((e: IProps) => {
     if (!isActive) setIsActive(true);
 
     if (flipCard.length === 0) {
       setFlipCard([e.id]);
+      playSound("flip");
     } else if (flipCard.length === 1 && e.id === flipCard[0]) {
       return;
     } else if (flipCard.length === 1 && e.number === card[flipCard[0]].number) {
       setMatchedCard((prev) => [...prev, e.id, flipCard[0]]);
       setFlipCard([]);
       setMoves((prev) => prev + 1);
+      playSound("match");
     } else if (flipCard.length === 1) {
       setFlipCard((prev) => [...prev, e.id]);
       setMoves((prev) => prev + 1);
+      playSound("flip");
       setTimeout(() => {
         setFlipCard([]);
+        playSound("unmatch");
       }, 800);
     }
-  };
+  }, [isActive, flipCard, card, matchedCard, playSound]);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -157,7 +292,7 @@ const Memory = () => {
             </span>
             <span className="flex items-center gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-              Time: {formatTime(timer)}
+              Time: <TimerDisplay isActive={isActive} won={won} onFinish={setTimer} />
             </span>
           </div>
         </div>
@@ -180,54 +315,15 @@ const Memory = () => {
         </div>
 
         {/* Game Grid */}
-        <div
-          className="grid gap-3 p-4 sm:p-8 glass-panel rounded-3xl border-secondary/10"
-          style={{
-            gridTemplateColumns: `repeat(${grid}, minmax(0, 1fr))`,
-          }}
-        >
-          {card?.map((e: IProps) => {
-            const isFlipped =
-              flipCard.includes(e.id) || matchedCard.includes(e.id);
-            const isMatched = matchedCard.includes(e.id);
-
-            return (
-              <div
-                key={e.id}
-                onClick={() => {
-                  if (
-                    !matchedCard?.includes(e?.id) &&
-                    !won &&
-                    flipCard.length < 2
-                  ) {
-                    handleSelection(e);
-                  }
-                }}
-                className={`${getCardSize()} cursor-pointer perspective-1000 ${
-                  isFlipped ? "card-flipped" : ""
-                }`}
-              >
-                <div className="relative w-full h-full preserve-3d card-inner rounded-xl sm:rounded-2xl">
-                  {/* Card Front (The hidden side) */}
-                  <div className="absolute inset-0 bg-secondary/20 rounded-xl sm:rounded-2xl border border-secondary/30 backface-hidden flex items-center justify-center text-primary/40 font-serif hover:bg-secondary/30 transition-colors shadow-inner">
-                    ?
-                  </div>
-
-                  {/* Card Back (The number side) */}
-                  <div
-                    className={`absolute inset-0 rounded-xl sm:rounded-2xl shadow-xl backface-hidden rotate-y-180 flex items-center justify-center font-serif font-black transition-all duration-500 border-2 ${
-                      isMatched
-                        ? "bg-neutral text-white border-primary/20 match-glow scale-105 opacity-90 shadow-none"
-                        : "bg-primary text-white border-primary/30 shadow-primary/20 shadow-lg"
-                    }`}
-                  >
-                    {e.number}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <GameGrid
+          cards={card}
+          flipCard={flipCard}
+          matchedCard={matchedCard}
+          onCardClick={handleSelection}
+          gridSize={grid}
+          cardSize={getCardSize()}
+          won={won}
+        />
 
         <button
           onClick={initializeGame}
